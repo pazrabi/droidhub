@@ -831,7 +831,7 @@ def test_owner_nav_bar_broken_and_javascript_links_skipped(
 
 
 def test_owner_nav_bar_css_styling() -> None:
-    """Проверка CSS-стилей для верхней полоски: высота ~56px, тёмно-синий фон, таблетки, скролл."""
+    """Проверка CSS-стилей для верхней полоски: высота ~56px, фон из палитры темы, таблетки, скролл."""
     app = create_web_app()
     client = TestClient(app)
 
@@ -841,7 +841,7 @@ def test_owner_nav_bar_css_styling() -> None:
 
     assert ".owner-nav-bar" in css
     assert "56px" in css
-    assert "#0b1329" in css
+    assert "background-color: var(--bg-surface)" in css.split(".owner-nav-bar {", 1)[1].split("}", 1)[0]
     assert ".owner-nav-container" in css
     assert "overflow-x: auto" in css
     assert ".owner-nav-tab" in css

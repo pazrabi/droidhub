@@ -74,10 +74,17 @@
         const card = document.getElementById(`card-${d.id}`);
         if (!card) return;
 
+        const hasUsbCaps = typeof d.usb_screen_available === 'boolean' || typeof d.usb_battery_available === 'boolean';
+        const usbAvail = hasUsbCaps
+          ? Boolean(d.usb_screen_available || d.usb_battery_available)
+          : (d.transport === 'usb');
+        const tsAvail = Boolean(d.tailscale_available !== undefined ? d.tailscale_available : d.online);
+        const isDeviceOnline = Boolean(usbAvail || tsAvail || d.online);
+
         // Онлайн / оффлайн статус
         const badge = card.querySelector('.device-card-header .badge:not(.busy-badge)');
         if (badge) {
-          if (d.online) {
+          if (isDeviceOnline) {
             badge.className = 'badge badge-success';
             badge.textContent = 'В сети';
           } else {
@@ -86,10 +93,22 @@
           }
         }
 
+        // USB доступность
+        const usbEl = document.getElementById(`usb-status-${d.id}`);
+        if (usbEl) {
+          usbEl.textContent = usbAvail ? 'доступен' : 'недоступен';
+        }
+
+        // Tailscale доступность
+        const tsEl = document.getElementById(`tailscale-status-${d.id}`);
+        if (tsEl) {
+          tsEl.textContent = tsAvail ? 'в сети' : 'не в сети';
+        }
+
         // Занятость: кто и что сейчас делает на телефоне
         const busyEl = document.getElementById(`busy-${d.id}`);
         if (busyEl) {
-          busyEl.style.display = d.online ? '' : 'none';
+          busyEl.style.display = isDeviceOnline ? '' : 'none';
           if (d.busy && d.activity) {
             busyEl.className = 'badge busy-badge badge-busy';
             busyEl.textContent = `Занят: ${d.activity.label}`;
@@ -183,7 +202,9 @@
       }
     });
 
-    scheduleNextDevicesPoll();
+    if (!document.hidden) {
+      fetchDevicesList(false);
+    }
   }
 
   window.DroidHub.initDevicesListPage = initDevicesListPage;

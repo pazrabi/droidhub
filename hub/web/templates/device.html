@@ -13,6 +13,14 @@
       <span class="device-id-badge">{{ device_id }}</span>
     </div>
     <div class="device-telemetry-bar" id="device-telemetry">
+      <div class="telemetry-item" id="telemetry-usb">
+        <span class="telemetry-label">USB:</span>
+        <span class="telemetry-value" id="device-usb-val">{{ "доступен" if transport.usb_screen_available or transport.usb_battery_available else "недоступен" }}</span>
+      </div>
+      <div class="telemetry-item" id="telemetry-tailscale">
+        <span class="telemetry-label">Tailscale:</span>
+        <span class="telemetry-value" id="device-tailscale-val">{{ "в сети" if transport.tailscale_available else "не в сети" }}</span>
+      </div>
       <div class="telemetry-item" id="telemetry-battery">
         <span class="telemetry-label">Заряд:</span>
         <span class="telemetry-value battery-value" id="device-battery-val">
@@ -41,11 +49,17 @@
             <span id="stream-status-text">Подключение...</span>
             <span id="stream-updating" class="stream-updating" style="display: none;">обновляется…</span>
             <span id="frame-age" class="frame-age"></span>
+            <span id="frame-route" class="frame-route" style="display: none;"></span>
+            <span id="input-route" class="input-route" style="display: none;"></span>
           </div>
           <div class="screen-controls">
             <button id="btn-toggle-stream" class="btn btn-xs btn-outline">Пауза</button>
             <button id="btn-refresh-screen" class="btn btn-xs btn-outline">↻ Кадр</button>
           </div>
+        </div>
+
+        <div id="tap-warning-banner" class="alert alert-warning" style="display: none; margin: 0.5rem; font-size: 0.85rem; padding: 0.4rem 0.8rem; background-color: rgba(232, 185, 74, 0.2); border: 1px solid rgba(232, 185, 74, 0.5); border-radius: var(--radius-sm); color: var(--accent-warning);">
+          Результат нажатия неизвестен — проверьте экран перед повтором
         </div>
 
         <div class="screen-viewport" id="screen-viewport">

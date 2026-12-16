@@ -2,14 +2,20 @@
 from __future__ import annotations
 
 import dataclasses
+from contextvars import ContextVar
 import time
 from typing import Any
 
 from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 import hub.audit as audit_module
 from hub.auth import Client
 from hub.devices import actions, browser
+from hub.devices.transport_status import bridge_has_capability, device_transport_status, tailscale_is_available
+from hub.devices.usb_battery import USBBatteryUnavailable
+from hub.devices.usb_screen import USBScreenshotError
+from hub.devices.usb_screen_read import read_usb_screen
 from hub.mcp_server.context import _current_client, get_current_client
 from hub.mcp_server.look import CACHE_TTL_SECONDS, LookCacheEntry, build_look, look_cache
 from hub.mcp_server.ratelimit import enforce_rate_limit
@@ -28,15 +34,19 @@ mcp_server = MCPServer(
 
 # Клиент берётся из scope запроса (его кладёт MCPAuthMiddleware), иначе из ContextVar.
 _orig_call_tool = mcp_server.call_tool
+_usb_bridge: ContextVar[Any] = ContextVar("mcp_usb_bridge", default=None)
 
 
 async def _call_tool_with_client(name: str, arguments: dict[str, Any], context: Any = None) -> Any:
     request = getattr(getattr(context, "request_context", None), "request", None)
-    client = request.scope.get("auth_client") if request is not None and hasattr(request, "scope") else None
+    scope = getattr(request, "scope", {})
+    client = scope.get("auth_client")
     token = _current_client.set(client or get_current_client())
+    bridge_token = _usb_bridge.set(scope.get("droidhub_usb_bridge"))
     try:
         return await _orig_call_tool(name, arguments, context)
     finally:
+        _usb_bridge.reset(bridge_token)
         _current_client.reset(token)
 
 
@@ -86,11 +96,22 @@ def _status_dict(status: Any, default_id: str = "") -> dict[str, Any]:
     return result
 
 
+def _status_with_transport(status: Any, default_id: str = "") -> dict[str, Any]:
+    result = dict(_status_dict(status, default_id))
+    availability = device_transport_status(
+        _usb_bridge.get(), result.get("id") or default_id, bool(result.get("online")),
+    )
+    # Этот маршрут описывает возможности веб-хаба для экрана, а не транспорт MCP-команд.
+    result["web_screen_transport"] = availability.pop("transport")
+    result.update(availability)
+    return result
+
+
 @mcp_server.tool()
 async def list_devices(device_id: str = "") -> list[dict[str, Any]]:
-    """Получить список настроенных Android-устройств и их статусы; используй первым для получения device_id.
-Get list of configured Android devices and their statuses; use first to obtain device_id."""
-    results = [_status_dict(s) for s in actions.get_manager().statuses()]
+    """Список Android-устройств и доступных маршрутов веб-хаба. Используй первым для получения device_id.
+List Android devices and available web hub transports. Use first to obtain device_id."""
+    results = [_status_with_transport(s) for s in actions.get_manager().statuses()]
     client = get_current_client()
     await log_audit_safe(device_id or None, "list_devices", {"device_id": device_id}, ok=True, actor=client.name)
     return results
@@ -98,12 +119,12 @@ Get list of configured Android devices and their statuses; use first to obtain d
 
 @mcp_server.tool()
 async def device_status(device_id: str) -> dict[str, Any]:
-    """Получить детальный статус Android-устройства (батарея, температура, экран) по device_id.
-Get detailed Android device status (battery, temperature, screen) by device_id."""
+    """Детальный статус Android-устройства и доступные маршруты веб-хаба по device_id.
+Get detailed Android device status and available web hub transports by device_id."""
     client = await _begin(device_id)
     params = {"device_id": device_id}
     try:
-        result = _status_dict(await actions.get_manager().refresh(device_id), default_id=device_id)
+        result = _status_with_transport(await actions.get_manager().refresh(device_id), default_id=device_id)
     except Exception as e:
         await log_audit_safe(device_id, "device_status", params, ok=False, error=str(e), actor=client.name)
         raise
@@ -150,9 +171,23 @@ Tap element by index [N] from last look on device (coordinates in pixels); prefe
 
 @mcp_server.tool()
 async def screenshot(device_id: str, max_width: int = 540) -> Image:
-    """Сделать скриншот экрана в пикселях JPEG; предпочитай look скриншоту, скриншот использовать только когда в look нет нужных элементов (игры, картинки, WebView).
-Take JPEG screenshot in pixels; prefer look over screenshot, use screenshot only when needed elements are missing in look (games, images, WebView)."""
+    """Получить JPEG-скриншот в пикселях через USB-мост или Tailscale. Используй скриншот, когда look не видит нужные элементы.
+Take a JPEG screenshot in pixels over an active USB bridge or Tailscale. Prefer look when it can read the needed elements."""
     client = await _begin(device_id)
+    bridge = _usb_bridge.get()
+    if bridge_has_capability(bridge, "supports_screen", device_id):
+        params = {"max_width": max_width, "transport": "usb"}
+        try:
+            jpeg_bytes, _, _ = await read_usb_screen(bridge, device_id, max_width)
+        except (USBBatteryUnavailable, USBScreenshotError) as exc:
+            error = "USB-мост не вернул снимок экрана"
+            await log_audit_safe(device_id, "screenshot", params, ok=False, error=error, actor=client.name)
+            if not tailscale_is_available(actions.get_manager().statuses(), device_id):
+                raise ToolError(error) from exc
+        else:
+            await log_audit_safe(device_id, "screenshot", params, ok=True, actor=client.name)
+            return Image(data=jpeg_bytes, format="jpeg")
+
     jpeg_bytes = await actions.screenshot(device_id, max_width=max_width, actor=client.name)
     return Image(data=jpeg_bytes, format="jpeg")
 

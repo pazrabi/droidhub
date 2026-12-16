@@ -12,6 +12,7 @@ from fastapi.templating import Jinja2Templates
 
 from hub.auth import get_sso_user, require_user
 from hub.devices import activity
+from hub.devices.transport_status import device_transport_status
 from hub.config import Settings, get_settings, parse_nav_links
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -130,7 +131,9 @@ async def devices_page(request: Request) -> Response:
     manager = getattr(request.app.state, "manager", None)
     devices = manager.statuses() if manager is not None else []
     busy = {d.id: activity.current(d.id) for d in devices}
-    return _render(request, "index.html", user=user, devices=devices, busy=busy)
+    bridge = getattr(request.app.state, "usb_battery", None)
+    transports = {d.id: device_transport_status(bridge, d.id, d.online) for d in devices}
+    return _render(request, "index.html", user=user, devices=devices, busy=busy, transports=transports)
 
 
 @web_router.get("/device/{device_id}", response_class=HTMLResponse)
@@ -148,9 +151,13 @@ async def device_page(request: Request, device_id: str) -> Response:
     except KeyError:
         raise not_found
     device_status = next((s for s in manager.statuses() if s.id == device_id), None)
+    transport = device_transport_status(
+        getattr(request.app.state, "usb_battery", None), device_id,
+        bool(device_status and device_status.online),
+    )
     return _render(
         request, "device.html",
-        user=user, device_id=device_id, device=device, device_status=device_status,
+        user=user, device_id=device_id, device=device, device_status=device_status, transport=transport,
     )
 
 

@@ -79,8 +79,13 @@
         const url = `/api/devices/${encodeURIComponent(deviceId)}/screenshot?max_width=${encodeURIComponent(maxWidth)}&_t=${Date.now()}`;
         const resp = await fetch(url, { cache: 'no-store' });
 
+        const frameRouteEl = document.getElementById('frame-route');
         if (!resp.ok) {
           setStatus('error', `Ошибка ${resp.status}`);
+          if (frameRouteEl) {
+            frameRouteEl.textContent = '';
+            frameRouteEl.style.display = 'none';
+          }
           return;
         }
 
@@ -96,6 +101,17 @@
           }
         }
 
+        const transportHeader = resp.headers.get('X-DroidHub-Transport');
+        let frameTransport = null;
+        if (transportHeader) {
+          const norm = transportHeader.trim().toLowerCase();
+          if (norm === 'usb') {
+            frameTransport = 'USB';
+          } else if (norm === 'tailscale') {
+            frameTransport = 'Tailscale';
+          }
+        }
+
         const blob = await resp.blob();
         const objectUrl = URL.createObjectURL(blob);
         const oldUrl = screenImg.src;
@@ -108,14 +124,37 @@
           if (screenPlaceholder) {
             screenPlaceholder.style.display = 'none';
           }
+          if (frameRouteEl) {
+            if (frameTransport) {
+              frameRouteEl.textContent = `Кадр: ${frameTransport}`;
+              frameRouteEl.style.display = 'inline';
+            } else {
+              frameRouteEl.textContent = '';
+              frameRouteEl.style.display = 'none';
+            }
+          }
+          lastFrameTime = Date.now();
+          updateFrameAge();
+        };
+        screenImg.onerror = () => {
+          if (oldUrl && oldUrl.startsWith('blob:')) {
+            URL.revokeObjectURL(oldUrl);
+          }
+          if (frameRouteEl) {
+            frameRouteEl.textContent = '';
+            frameRouteEl.style.display = 'none';
+          }
         };
         screenImg.src = objectUrl;
         setStatus('active', 'В сети');
-        lastFrameTime = Date.now();
-        updateFrameAge();
       } catch (err) {
         setStatus('error', 'Нет связи');
         console.warn('Screenshot fetch failed:', err);
+        const frameRouteEl = document.getElementById('frame-route');
+        if (frameRouteEl) {
+          frameRouteEl.textContent = '';
+          frameRouteEl.style.display = 'none';
+        }
       } finally {
         const frameDuration = Date.now() - startTime;
         isFetchingScreenshot = false;
@@ -262,12 +301,45 @@
     }
 
     async function sendTap(x, y) {
+      const banner = document.getElementById('tap-warning-banner');
       try {
-        await fetch(`/api/devices/${encodeURIComponent(deviceId)}/tap`, {
+        const resp = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/tap`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ x, y }),
         });
+        if (resp.status === 503) {
+          if (banner) banner.style.display = 'block';
+          setStatus('warning', 'Результат нажатия неизвестен');
+          return;
+        }
+        if (banner) banner.style.display = 'none';
+        const inputRouteEl = document.getElementById('input-route');
+        if (resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          const rawTransport = (data && data.transport) || resp.headers.get('X-DroidHub-Transport');
+          let route = null;
+          if (rawTransport) {
+            const norm = String(rawTransport).trim().toLowerCase();
+            if (norm === 'usb') {
+              route = 'USB';
+            } else if (norm === 'tailscale') {
+              route = 'Tailscale';
+            }
+          }
+          if (inputRouteEl) {
+            if (route) {
+              inputRouteEl.textContent = `Ввод: ${route}`;
+              inputRouteEl.style.display = 'inline';
+            } else {
+              inputRouteEl.textContent = '';
+              inputRouteEl.style.display = 'none';
+            }
+          }
+        } else if (inputRouteEl) {
+          inputRouteEl.textContent = '';
+          inputRouteEl.style.display = 'none';
+        }
       } catch (err) {
         console.warn('Tap request failed:', err);
       } finally {
@@ -277,11 +349,37 @@
 
     async function sendSwipe(x1, y1, x2, y2, ms) {
       try {
-        await fetch(`/api/devices/${encodeURIComponent(deviceId)}/swipe`, {
+        const resp = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/swipe`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ x1, y1, x2, y2, ms: ms || 300 }),
         });
+        const inputRouteEl = document.getElementById('input-route');
+        if (resp.ok) {
+          const data = await resp.json().catch(() => ({}));
+          const rawTransport = (data && data.transport) || resp.headers.get('X-DroidHub-Transport');
+          let route = null;
+          if (rawTransport) {
+            const norm = String(rawTransport).trim().toLowerCase();
+            if (norm === 'usb') {
+              route = 'USB';
+            } else if (norm === 'tailscale') {
+              route = 'Tailscale';
+            }
+          }
+          if (inputRouteEl) {
+            if (route) {
+              inputRouteEl.textContent = `Ввод: ${route}`;
+              inputRouteEl.style.display = 'inline';
+            } else {
+              inputRouteEl.textContent = '';
+              inputRouteEl.style.display = 'none';
+            }
+          }
+        } else if (inputRouteEl) {
+          inputRouteEl.textContent = '';
+          inputRouteEl.style.display = 'none';
+        }
       } catch (err) {
         console.warn('Swipe request failed:', err);
       } finally {
@@ -647,6 +745,21 @@
     }
 
     function updateDevicePageStatus(status) {
+      const usbEl = document.getElementById('device-usb-val');
+      if (usbEl) {
+        const hasUsbCaps = typeof status.usb_screen_available === 'boolean' || typeof status.usb_battery_available === 'boolean';
+        const usbAvail = hasUsbCaps
+          ? Boolean(status.usb_screen_available || status.usb_battery_available)
+          : (status.transport === 'usb');
+        usbEl.textContent = usbAvail ? 'доступен' : 'недоступен';
+      }
+
+      const tsEl = document.getElementById('device-tailscale-val');
+      if (tsEl) {
+        const tsAvail = Boolean(status.tailscale_available !== undefined ? status.tailscale_available : status.online);
+        tsEl.textContent = tsAvail ? 'в сети' : 'не в сети';
+      }
+
       const batteryEl = document.getElementById('device-battery-val');
       if (batteryEl) {
         const bInfo = formatBattery(status.battery, status.charging);
@@ -680,7 +793,9 @@
       }
     });
 
-    scheduleNextStatusPoll();
+    if (!document.hidden) {
+      fetchDeviceStatus();
+    }
   }
 
   window.DroidHub.initDeviceControlPage = initDeviceControlPage;

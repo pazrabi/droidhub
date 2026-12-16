@@ -14,7 +14,11 @@ import hub.audit as audit_module
 from hub.config import get_settings
 from hub.devices import actions, activity, browser, fetch_jobs
 from hub.devices.adb import AdbError, AdbTimeout, DeviceOffline, adb_shell
-from hub.devices.manager import DeviceStatus
+from hub.devices.manager import DeviceStatus, parse_battery_dumpsys, parse_charging_dumpsys
+from hub.devices.transport_status import bridge_has_capability, device_transport_status, tailscale_is_available
+from hub.devices.usb_battery import USBBatteryUnavailable
+from hub.devices.usb_screen import USBScreenshotError
+from hub.devices.usb_screen_read import read_usb_screen
 
 from hub.auth import require_api
 
@@ -280,13 +284,23 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+def _is_tailscale_available(device_id: str) -> bool:
+    """Возвращает актуальную доступность устройства через Tailscale."""
+    return tailscale_is_available(actions.get_manager().statuses(), device_id)
+
+
+def _active_usb_bridge(bridge: Any, device_id: str, capability: str) -> Any:
+    return bridge if bridge_has_capability(bridge, capability, device_id) else None
+
+
 @api_router.get("/devices")
-async def get_devices(actor: str = Depends(require_api)) -> list[dict[str, Any]]:
+async def get_devices(request: Request, actor: str = Depends(require_api)) -> list[dict[str, Any]]:
     """Возвращает список устройств и их статусы."""
     mgr = actions.get_manager()
     statuses = mgr.statuses()
     has_charging = hasattr(DeviceStatus, "charging") or "charging" in getattr(DeviceStatus, "__dataclass_fields__", {})
     results: list[dict[str, Any]] = []
+    bridge = getattr(request.app.state, "usb_battery", None)
     for s in statuses:
         if dataclasses.is_dataclass(s):
             item = dataclasses.asdict(s)
@@ -308,11 +322,55 @@ async def get_devices(actor: str = Depends(require_api)) -> list[dict[str, Any]]
                 item["charging"] = s.get("charging")
             else:
                 item["charging"] = getattr(s, "charging", None)
-        busy = activity.current(item.get("id", ""))
+        device_id = item.get("id", "")
+        item.update(device_transport_status(bridge, device_id, bool(item.get("online"))))
+        busy = activity.current(device_id)
         item["busy"] = busy is not None
         item["activity"] = busy
         results.append(item)
     return results
+
+
+@api_router.get("/devices/{device_id}/battery")
+async def get_device_battery(
+    device_id: str,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    """Читает заряд через активный USB-мост или штатный ADB-транспорт."""
+    await _check_device_and_rate_limit(device_id, request=request)
+    response.headers["Cache-Control"] = "no-store"
+    bridge = _active_usb_bridge(
+        getattr(request.app.state, "usb_battery", None), device_id, "supports_battery",
+    )
+    transport = "tailscale"
+    output = None
+    if bridge is not None:
+        try:
+            output = await bridge.read(device_id)
+            transport = "usb"
+        except USBBatteryUnavailable as exc:
+            if not _is_tailscale_available(device_id):
+                raise HTTPException(status_code=503, detail="USB-мост не вернул заряд телефона") from exc
+            output = None
+
+    if output is None:
+        try:
+            output = await adb_shell(actions.get_manager().serial(device_id), "dumpsys battery", timeout=8.0)
+            transport = "tailscale"
+        except (DeviceOffline, AdbTimeout, AdbError) as exc:
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        except KeyError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Устройство '{device_id}' не найдено")
+
+    battery, temperature = parse_battery_dumpsys(output)
+    response.headers["X-DroidHub-Transport"] = transport
+    return {
+        "battery": battery,
+        "temperature": temperature,
+        "charging": parse_charging_dumpsys(output),
+        "transport": transport,
+    }
 
 
 @api_router.get("/devices/{device_id}/screenshot")
@@ -324,6 +382,22 @@ async def get_screenshot(
 ) -> Response:
     """Возвращает JPEG-скриншот и заголовки X-Screen-Width / X-Screen-Height с реальным размером экрана."""
     await _check_device_and_rate_limit(device_id, request=request)
+    bridge = _active_usb_bridge(
+        getattr(request.app.state, "usb_battery", None), device_id, "supports_screen",
+    )
+    if bridge is not None:
+        params = {"max_width": max_width, "transport": "usb"}
+        try:
+            jpeg_bytes, width, height = await read_usb_screen(bridge, device_id, max_width)
+            await actions._record_audit(device_id, "screenshot", params, ok=True, actor=actor)
+            return Response(jpeg_bytes, media_type="image/jpeg", headers={
+                "X-Screen-Width": str(width), "X-Screen-Height": str(height), "X-DroidHub-Transport": "usb",
+            })
+        except (USBBatteryUnavailable, USBScreenshotError) as exc:
+            error = "USB-мост не вернул снимок экрана"
+            await actions._record_audit(device_id, "screenshot", params, ok=False, error=error, actor=actor)
+            if not _is_tailscale_available(device_id):
+                raise HTTPException(status_code=503, detail=error) from exc
     try:
         jpeg_bytes = await actions.screenshot(device_id, max_width=max_width, actor=actor)
         width, height = await get_screen_size(device_id)
@@ -333,6 +407,7 @@ async def get_screenshot(
             headers={
                 "X-Screen-Width": str(width),
                 "X-Screen-Height": str(height),
+                "X-DroidHub-Transport": "tailscale",
             },
         )
     except (DeviceOffline, AdbTimeout, AdbError) as exc:
@@ -348,13 +423,31 @@ async def tap_device(
     device_id: str,
     req: TapRequest,
     request: Request,
+    response: Response,
     actor: str = Depends(require_api),
 ) -> dict[str, Any]:
     """Нажатие (тап) по координатам."""
     await _check_device_and_rate_limit(device_id, request=request)
+    bridge = _active_usb_bridge(
+        getattr(request.app.state, "usb_battery", None), device_id, "supports_screen",
+    )
+    if bridge is not None:
+        params = {"x": req.x, "y": req.y, "transport": "usb"}
+        try:
+            await bridge.tap(device_id, req.x, req.y)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except USBBatteryUnavailable as exc:
+            error = "USB-мост не подтвердил нажатие"
+            await actions._record_audit(device_id, "tap", params, ok=False, error=error, actor=actor)
+            raise HTTPException(status_code=503, detail=error) from exc
+        await actions._record_audit(device_id, "tap", params, ok=True, actor=actor)
+        response.headers["X-DroidHub-Transport"] = "usb"
+        return {"ok": True, "status": "ok", "transport": "usb"}
     try:
         await actions.tap(device_id, req.x, req.y, actor=actor)
-        return {"ok": True, "status": "ok"}
+        response.headers["X-DroidHub-Transport"] = "tailscale"
+        return {"ok": True, "status": "ok", "transport": "tailscale"}
     except (DeviceOffline, AdbTimeout, AdbError) as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
     except KeyError as exc:
@@ -368,13 +461,15 @@ async def swipe_device(
     device_id: str,
     req: SwipeRequest,
     request: Request,
+    response: Response,
     actor: str = Depends(require_api),
 ) -> dict[str, Any]:
     """Свайп от (x1, y1) до (x2, y2)."""
     await _check_device_and_rate_limit(device_id, request=request)
     try:
         await actions.swipe(device_id, req.x1, req.y1, req.x2, req.y2, ms=req.ms, actor=actor)
-        return {"ok": True, "status": "ok"}
+        response.headers["X-DroidHub-Transport"] = "tailscale"
+        return {"ok": True, "status": "ok", "transport": "tailscale"}
     except (DeviceOffline, AdbTimeout, AdbError) as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
     except KeyError as exc:

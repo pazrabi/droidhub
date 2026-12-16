@@ -12,11 +12,14 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from hub.alerts import AlertMonitor
 from hub.api.routes import api_router, public_router
+from hub.api.usb_presence import build_usb_presence_router
 from hub.audit import init_audit
 from hub.config import Settings, get_settings, load_devices
 from hub.devices import actions, fetch_jobs
 from hub.devices.adb import AdbError
 from hub.devices.manager import DeviceManager
+from hub.devices.usb_battery import USBBatteryBroker
+from hub.devices.usb_presence import USBPresenceRegistry
 from hub.auth import auth_router
 from hub.mcp_server import create_mcp_app
 from hub.sso_routes import sso_router
@@ -92,6 +95,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Подключение роутеров
     app.include_router(public_router)
     app.include_router(api_router)
+    if settings.usb_bridge_id and settings.usb_bridge_token:
+        registry = USBPresenceRegistry(device.id for device in devices)
+        app.state.usb_presence = registry
+        app.state.usb_battery = USBBatteryBroker(registry)
+        app.include_router(
+            build_usb_presence_router(
+                registry, {settings.usb_bridge_id: settings.usb_bridge_token}, battery=app.state.usb_battery
+            )
+        )
     app.include_router(auth_router)
     app.include_router(web_router)
     if settings.sso_secret:
@@ -103,7 +115,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     if mcp_app is not None:
-        app.mount("/mcp", mcp_app)
+        async def mcp_with_transport(scope, receive, send):
+            bridge = getattr(app.state, "usb_battery", None)
+            await mcp_app({**scope, "droidhub_usb_bridge": bridge}, receive, send)
+
+        app.mount("/mcp", mcp_with_transport)
 
     # Обработчики ошибок
     @app.exception_handler(AdbError)
