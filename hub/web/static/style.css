@@ -6,29 +6,18 @@
   --radius-lg: 12px;
 }
 
-/* Цвета как в Gemini Pool: тема следует системной (светлая/тёмная) */
+/* Общая графитовая палитра панелей Molokohub */
 :root {
-  --bg-body: #f6f7f9; --bg-surface: #ffffff; --bg-surface-elevated: #f1f3f6; --bg-surface-hover: #e3e6eb;
-  --border-color: #e3e6eb; --border-muted: #eceef2;
-  --text-primary: #1b1f27; --text-secondary: #6b7380; --text-muted: #6b7380;
-  --accent-primary: #2f6fed; --accent-primary-hover: #2f6fed;
-  --accent-success: #1a8f4d; --accent-success-hover: #1a8f4d;
-  --accent-danger: #c8382d; --accent-danger-hover: #c8382d; --accent-warning: #9a6b00;
+  color-scheme: dark;
+  --bg-body: #191919; --bg-surface: #212121; --bg-surface-elevated: #2b2b2b; --bg-surface-hover: #404040;
+  --border-color: #3a3a3a; --border-muted: #303030;
+  --text-primary: #f3f3f3; --text-secondary: #b3b3b3; --text-muted: #b3b3b3;
+  --control: #343434; --accent-primary: #80aaff; --accent-primary-hover: #a0bfff;
+  --accent-success: #4ccb82; --accent-success-hover: #4ccb82;
+  --accent-danger: #ff7b70; --accent-danger-hover: #ffa198; --accent-warning: #e8b94a;
+  --ok: #4ccb82; --ok-bg: #12301f; --bad: #ff7b70; --bad-bg: #3a1a17;
   --shadow: none;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg-body: #0f1218; --bg-surface: #171b23; --bg-surface-elevated: #232833; --bg-surface-hover: #272d38;
-    --border-color: #272d38; --border-muted: #232833;
-    --text-primary: #e8ebf0; --text-secondary: #8b94a3; --text-muted: #8b94a3;
-    --accent-primary: #6b9bff; --accent-primary-hover: #6b9bff;
-    --accent-success: #4ccb82; --accent-success-hover: #4ccb82;
-    --accent-danger: #ff7b70; --accent-danger-hover: #ff7b70; --accent-warning: #e8b94a;
-  }
-}
-
-:root { --ok: #1a8f4d; --ok-bg: #e4f5ea; --bad: #c8382d; --bad-bg: #fde8e6; }
-@media (prefers-color-scheme: dark) { :root { --ok: #4ccb82; --ok-bg: #12301f; --bad: #ff7b70; --bad-bg: #3a1a17; } }
 
 *, *::before, *::after {
   box-sizing: border-box;
@@ -55,8 +44,8 @@ a:hover {
 
 /* Верхняя полоска вкладок-переключателя между инструментами владельца */
 .owner-nav-bar {
-  background-color: #0b1329;
-  border-bottom: 1px solid #1a2540;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-color);
   height: 56px;
   min-height: 56px;
   display: flex;
@@ -92,9 +81,9 @@ a:hover {
   font-size: 0.875rem;
   font-weight: 500;
   line-height: 1;
-  color: #c5d1e8;
-  background-color: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-secondary);
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-color);
   border-radius: 9999px;
   padding: 6px 14px;
   text-decoration: none;
@@ -102,16 +91,16 @@ a:hover {
 }
 
 .owner-nav-tab:hover {
-  background-color: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
-  border-color: rgba(255, 255, 255, 0.28);
+  background-color: var(--bg-surface-hover);
+  color: var(--text-primary);
+  border-color: var(--text-secondary);
   text-decoration: none;
 }
 
 .owner-nav-tab.active {
   font-size: 1.15rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-primary);
   background: transparent;
   border: none;
   border-radius: 0;
@@ -212,12 +201,14 @@ a:hover {
 }
 
 .btn-primary {
-  background-color: var(--accent-primary);
-  color: #ffffff;
+  background-color: var(--control);
+  border-color: var(--border-color);
+  color: var(--text-primary);
 }
 .btn-primary:hover {
-  background-color: var(--accent-primary-hover);
+  background-color: var(--bg-surface-hover);
 }
+.btn:focus-visible, a:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 
 .btn-outline {
   background-color: transparent;
@@ -231,7 +222,7 @@ a:hover {
 
 .btn-danger {
   background-color: var(--accent-danger);
-  color: #ffffff;
+  color: var(--bg-body);
 }
 .btn-danger:hover {
   background-color: var(--accent-danger-hover);
@@ -315,7 +306,7 @@ a:hover {
 .form-control:focus {
   outline: none;
   border-color: var(--accent-primary-hover);
-  box-shadow: 0 0 0 3px rgba(31, 111, 235, 0.25);
+  box-shadow: 0 0 0 3px rgba(128, 170, 255, 0.25);
 }
 
 .form-control-sm {
@@ -1002,8 +993,6 @@ body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .main-content { padding: 16px; min-height: 0; }
 .device-card, .card { border-radius: 12px; }
 .badge-success { background-color: var(--ok-bg, rgba(76, 203, 130, 0.15)); color: var(--accent-success); border-color: var(--accent-success); }
-.btn-primary, .btn-primary:hover { color: #fff; }
-@media (prefers-color-scheme: dark) { .btn-primary, .btn-primary:hover { color: #0f1218; } }
 
 /* Внутри molokohub: шапку и вкладки рисует оболочка, своя серая полоска не нужна */
 html.embed .app-header { display: none; }
@@ -1022,14 +1011,13 @@ html.embed body { background: var(--bg-body); }
 .btn-sm { font-size: 14px; padding: 6px 12px; }
 .btn-xs { font-size: 13px; padding: 4px 10px; }
 .btn-outline { background-color: var(--bg-surface); border-color: var(--border-color); }
-.btn-outline:hover { background-color: var(--bg-surface); border-color: var(--accent-primary); }
 
 /* Занятость устройства рядом с «В сети» */
 .badge-group { display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .badge-idle {
-  background-color: rgba(139, 148, 158, 0.15);
-  color: var(--text-secondary, #8b949e);
-  border: 1px solid rgba(139, 148, 158, 0.35);
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
 }
 .badge-busy {
   background-color: rgba(210, 153, 34, 0.18);

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -55,6 +55,8 @@ class Settings:
     sso_allowed_suffix: str = ""
     sso_ttl_hours: int = 168
     sso_cookie_name: str = "molokohub_sso"
+    usb_bridge_id: str = ""
+    usb_bridge_token: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         if self.public_url:
@@ -271,6 +273,8 @@ def get_settings(env_file: str | Path | None = None) -> Settings:
         sso_allowed_suffix=sso_allowed_suffix,
         sso_ttl_hours=sso_ttl_hours,
         sso_cookie_name=sso_cookie_name,
+        usb_bridge_id=get_val("HUB_USB_BRIDGE_ID", "").strip(),
+        usb_bridge_token=get_val("HUB_USB_BRIDGE_TOKEN", "").strip(),
     )
 
 

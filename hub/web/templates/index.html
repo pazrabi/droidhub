@@ -19,23 +19,38 @@
   <div class="devices-grid" id="devices-container">
     {% if devices %}
       {% for d in devices %}
+      {% set transport = transports[d.id] %}
+      {% set usb_available = transport.usb_screen_available or transport.usb_battery_available %}
+      {% set available = usb_available or transport.tailscale_available %}
       <div class="device-card" id="card-{{ d.id }}">
         <div class="device-card-header">
           <h2 class="device-card-title">{{ d.name or d.id }}</h2>
           <div class="badge-group">
-            {% if d.online %}
+            {% if available %}
               <span class="badge badge-success">В сети</span>
             {% else %}
               <span class="badge badge-danger">Не в сети</span>
             {% endif %}
             {% set act = busy.get(d.id) if busy else none %}
-            <span class="badge busy-badge {% if act %}badge-busy{% else %}badge-idle{% endif %}" id="busy-{{ d.id }}"{% if not d.online %} style="display: none;"{% endif %}>{% if act %}Занят: {{ act.label }}{% else %}Свободен{% endif %}</span>
+            <span class="badge busy-badge {% if act %}badge-busy{% else %}badge-idle{% endif %}" id="busy-{{ d.id }}"{% if not available %} style="display: none;"{% endif %}>{% if act %}Занят: {{ act.label }}{% else %}Свободен{% endif %}</span>
           </div>
         </div>
         <div class="device-card-body">
           <div class="device-meta-row">
             <span class="meta-label">ID:</span>
             <span class="meta-value">{{ d.id }}</span>
+          </div>
+          <div class="device-meta-row">
+            <span class="meta-label">USB:</span>
+            <span class="meta-value" id="usb-status-{{ d.id }}">
+              {{ "доступен" if usb_available else "недоступен" }}
+            </span>
+          </div>
+          <div class="device-meta-row">
+            <span class="meta-label">Tailscale:</span>
+            <span class="meta-value" id="tailscale-status-{{ d.id }}">
+              {{ "в сети" if transport.tailscale_available else "не в сети" }}
+            </span>
           </div>
           <div class="device-meta-row">
             <span class="meta-label">Батарея:</span>
